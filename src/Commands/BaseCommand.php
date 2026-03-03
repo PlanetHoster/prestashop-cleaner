@@ -1,0 +1,311 @@
+<?php
+
+namespace App\Commands;
+
+use Symfony\Component\Console\Command\Command;
+use App\Utility\PrestaConfig;
+use App\Utility\ScriptState;
+
+/**
+ * Class BaseCommand
+ * Shared logic for all PrestaShop maintenance commands.
+ */
+abstract class BaseCommand extends Command
+{
+    /** @var string Root path to PrestaShop */
+    protected string $psPath;
+
+    /** @var string Local directory for database backups */
+    protected string $backupDir;
+
+    /** @var array|null Database credentials and prefix */
+    protected ?array $config = null;
+
+    /** @var \PDO|null */
+    protected ?\PDO $db = null;
+
+    public function __construct(string $psPath)
+    {
+        // Initialize global timer immediately
+        ScriptState::startTimer();
+
+        // Resolve paths (Handle ~ shortcut)
+        $this->psPath = $this->getResolvedPath($psPath);
+        $rawBackupPath = $_ENV['LOCAL_BACKUP_PATH'] ?? '~/backups-prestashop-cleaner';
+        $this->backupDir = $this->getResolvedPath($rawBackupPath);
+
+        // Load PrestaShop Configuration
+        try {
+            $realPath = realpath($this->psPath);
+            if ($realPath && is_dir($realPath)) {
+                $this->config = PrestaConfig::getDatabaseCredentials($realPath);
+            }
+        } catch (\Exception $e) {
+            $this->config = null;
+        }
+
+        parent::__construct();
+    }
+
+    /**
+     * Resolves paths and handles the ~ shortcut for the home directory.
+     */
+    protected function getResolvedPath(string $path): string
+    {
+        if (strpos($path, '~') === 0) {
+            $home = getenv('HOME') ?: ($_SERVER['HOME'] ?? '');
+            $path = str_replace('~', rtrim($home, '/'), $path);
+        }
+        return $path;
+    }
+
+    /**
+     * Get the full local path for the backup file.
+     */
+    protected function getLocalBackupPath(): string
+    {
+        $fileName = ScriptState::getFileName(
+            $this->config['name'],
+            ($_ENV['BACKUP_COMPRESS'] ?? 'true') === 'true'
+        );
+        return rtrim($this->backupDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $fileName;
+    }
+
+    /**
+     * Get the full S3 key (path) for the backup.
+     */
+    protected function getS3BackupKey(): string
+    {
+        $path = rtrim($_ENV['DISTANT_BACKUP_PATH'] ?? 'private/backups-prestashop-cleaner', '/');
+        $fileName = ScriptState::getFileName(
+            $this->config['name'],
+            ($_ENV['BACKUP_COMPRESS'] ?? 'true') === 'true'
+        );
+        return $path . '/' . $fileName;
+    }
+
+    /**
+     * Centralized list of tables. 
+     * Dynamically checks if optional tables (like faceted search) exist.
+     */
+    protected function getTargetTables(): array
+    {
+        if (!empty(ScriptState::$verifiedTables)) {
+            return ScriptState::$verifiedTables;
+        }
+
+        $prefix = $this->getTablePrefix();
+
+        $tables = [
+            $prefix . 'connections',
+            $prefix . 'connections_source',
+            $prefix . 'guest',
+            $prefix . 'log',
+            $prefix . 'statssearch',
+            $prefix . 'pagenotfound',
+        ];
+
+        // Check if Faceted Search is installed/used
+        $facetedTable = $prefix . 'layered_filter_block';
+        if ($this->tableExists($facetedTable)) {
+            $tables[] = $facetedTable;
+        }
+
+        ScriptState::$verifiedTables = $tables;
+        return $tables;
+    }
+
+    /**
+     * Maps tables to their date columns for smart purging.
+     */
+    protected function getTableDateColumns(): array
+    {
+        $prefix = $this->getTablePrefix();
+        return [
+            $prefix . 'connections' => 'date_add',
+            $prefix . 'connections_source' => 'date_add',
+            $prefix . 'log' => 'date_add',
+            $prefix . 'pagenotfound' => 'date_add',
+            $prefix . 'statssearch' => 'date_add',
+        ];
+    }
+
+    /**
+     * Maps tables to their date columns for smart purging.
+     */
+    protected function getTablePrefix(): string
+    {
+        return $this->config['prefix'] ?? 'ps_';
+    }
+
+    /**
+     * Helper to check if a table exists in the current database.
+     */
+    protected function tableExists(string $tableName): bool
+    {
+        try {
+            $pdo = $this->getDatabase();
+            $result = $pdo->query("SHOW TABLES LIKE '$tableName'");
+            return $result->rowCount() > 0;
+        } catch (\Exception $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Get or create the PDO connection.
+     */
+    protected function getDatabase(): \PDO
+    {
+        if ($this->db === null) {
+            if (!$this->config) {
+                throw new \Exception("Cannot connect to database: PrestaShop config not loaded.");
+            }
+
+            $dsn = sprintf(
+                "mysql:host=%s;dbname=%s;port=%s;charset=utf8mb4",
+                $this->config['host'],
+                $this->config['name'],
+                $this->config['port']
+            );
+
+            $this->db = new \PDO($dsn, $this->config['user'], $this->config['password'], [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
+                \PDO::ATTR_TIMEOUT => 5,
+            ]);
+        }
+        return $this->db;
+    }
+
+    /**
+     * shared utility to fetch row counts and size for target tables.
+     * Uses ScriptState to avoid redundant queries during the same execution.
+     */
+    protected function getTableStats(): array
+    {
+        $pdo = $this->getDatabase();
+        $tables = $this->getTargetTables();
+        $dbName = $this->config['name'];
+
+        if (empty($tables))
+            return [];
+
+        $inQuery = implode(',', array_fill(0, count($tables), '?'));
+        $sql = "SELECT 
+                    TABLE_NAME as name, 
+                    TABLE_ROWS as `rows`, 
+                    ROUND((DATA_LENGTH + INDEX_LENGTH) / 1024 / 1024, 2) as size_mb 
+                FROM information_schema.TABLES 
+                WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ($inQuery)
+                ORDER BY size_mb DESC";
+
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute(array_merge([$dbName], $tables));
+        $results = $stmt->fetchAll();
+
+        $stats = [];
+        foreach ($results as $row) {
+            $stats[$row['name']] = [
+                'rows' => (int) $row['rows'],
+                'size' => (float) $row['size_mb']
+            ];
+        }
+
+        return $stats;
+    }
+
+    /**
+     * shared utility to fetch row counts before operations.
+     */
+    protected function getTableBeforeStats(): array
+    {
+        // Return cached version if we already found it during this session
+        if (!empty(ScriptState::$beforeStats)) {
+            return ScriptState::$beforeStats;
+        }
+
+        // Fetch stats and store in ScriptState
+        ScriptState::$beforeStats = $this->getTableStats();
+
+        return ScriptState::$beforeStats;
+    }
+
+    /**
+     * Detects the PrestaShop version.
+     * Uses a combination of Regex parsing (fast) and Sandboxed Require.
+     * @return string|null The version (e.g. '8.2.1', '1.7.6.8') or null if detection fails.
+     */
+    protected function getPsVersion(): ?string
+    {
+        // Return cached version if we already found it during this session
+        if (ScriptState::$psVersion !== null) {
+            return ScriptState::$psVersion;
+        }
+
+        // Regex Parsing
+        $filesToCheck = [
+            $this->psPath . '/config/settings.inc.php' => "/define\(['\"]_PS_VERSION_['\"],\s*['\"]([^'\"]+)['\"]\);/",
+            $this->psPath . '/src/Core/Kernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/",
+            $this->psPath . '/app/AppKernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/"
+        ];
+
+        foreach ($filesToCheck as $file => $pattern) {
+            if (file_exists($file)) {
+                $content = file_get_contents($file);
+                if (preg_match($pattern, $content, $matches)) {
+                    ScriptState::$psVersion = $matches[1];
+                    return ScriptState::$psVersion;
+                }
+            }
+        }
+
+        // Sandboxed Require
+        $configPath = $this->psPath . '/config/config.inc.php';
+        if (file_exists($configPath) && function_exists('exec')) {
+            $command = sprintf(
+                'php -r "define(\'_PS_MODE_DEV_\', false); @require \'%s\'; echo defined(\'_PS_VERSION_\') ? _PS_VERSION_ : \'\';" 2>/dev/null',
+                $configPath
+            );
+
+            $output = [];
+            $returnCode = 0;
+            @exec($command, $output, $returnCode);
+
+            if ($returnCode === 0 && !empty($output[0])) {
+                $version = trim($output[0]);
+                if (preg_match('/^\d+\.\d+/', $version)) {
+                    ScriptState::$psVersion = $version;
+                    return $version;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Detects the ps_facetedsearch module version.
+     * @return string|null The version (e.g. '8.7.0', '4.0.0') or null if detection fails.
+     */
+    protected function getPsFSVersion(): ?string
+    {
+        if (ScriptState::$psFSVersion !== null) {
+            return ScriptState::$psFSVersion;
+        }
+
+        $mainFile = $this->psPath . '/modules/ps_facetedsearch/ps_facetedsearch.php';
+
+        if (!file_exists($mainFile)) {
+            return null;
+        }
+
+        $content = file_get_contents($mainFile);
+        if (preg_match('/\$this->version\s*=\s*[\'"]([^\'"]+)[\'"]/', $content, $matches)) {
+            ScriptState::$psFSVersion = $matches[1];
+            return ScriptState::$psFSVersion;
+        }
+
+        return null;
+    }
+}

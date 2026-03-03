@@ -1,18 +1,35 @@
 {
-    "name": "fabrice/prestashop-cleaner",
-    "description": "Script for cleaning untidy PrestaShop tables.",
-    "type": "project",
-    "license": "GPL-3.0-only",
-    "autoload": {
-        "psr-4": {
-            "Fabrice\\PrestashopCleaner\\": "src/"
-        }
+  "name": "fabrice/prestashop-cleaner",
+  "description": "Script for cleaning untidy PrestaShop tables.",
+  "type": "project",
+  "license": "GPL-3.0-only",
+  "autoload": {
+    "psr-4": {
+      "App\\": "src/"
+    }
+  },
+  "authors": [
+    {
+      "name": "Fabrice Quenneville"
+    }
+  ],
+  "minimum-stability": "stable",
+  "config": {
+    "platform": {
+      "php": "7.4"
     },
-    "authors": [
-        {
-            "name": "Fabrice Quenneville"
-        }
-    ],
-    "minimum-stability": "stable",
-    "require": {}
+    "allow-plugins": {
+      "symfony/flex": true
+    },
+    "audit": {
+        "ignore": ["PKSA-dxyf-6n16-t87m"]
+    }
+  },
+  "require": {
+    "php": ">=7.4",
+    "symfony/console": "^5.4",
+    "symfony/process": "^5.4",
+    "vlucas/phpdotenv": "^5.6",
+    "aws/aws-sdk-php": "~3.337.0"
+  }
 }

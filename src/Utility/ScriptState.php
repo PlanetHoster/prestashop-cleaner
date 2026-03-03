@@ -1,0 +1,72 @@
+<?php
+
+namespace App\Utility;
+
+/**
+ * Class ScriptState
+ * Global mission control for the script lifecycle.
+ */
+class ScriptState
+{
+    private static ?string $fileName = null;
+    private static ?float $startTime = null;
+    public static ?string $psVersion = null;
+    public static ?string $psFSVersion = null;
+
+    /** @var array<string, int> 0 = Failed/Started, 1 = Success */
+    public static array $commandStatuses = [];
+    
+    /** @var array<string, array{rows: int, size: float}> Table metrics */
+    public static array $beforeStats = [];
+    public static array $afterStats = [];
+    
+    /** @var float Metrics for the summary */
+    public static float $totalSavedMb = 0.0;
+    public static int $totalDeletedRows = 0;
+
+    /** @var array|null Cached list of verified target tables */
+    public static ?array $verifiedTables = null;
+
+    /**
+     * Start the clock if not already started.
+     */
+    public static function startTimer(): void
+    {
+        if (self::$startTime === null) {
+            self::$startTime = microtime(true);
+        }
+    }
+
+    /**
+     * Get total elapsed time in seconds.
+     */
+    public static function getDuration(): float
+    {
+        if (self::$startTime === null) return 0.0;
+        return round(microtime(true) - self::$startTime, 2);
+    }
+
+    /**
+     * Sets the status of a command.
+     * 0 = Started/Failed, 1 = Success
+     */
+    public static function setCommandStatus(string $name, int $status): void
+    {
+        self::$commandStatuses[$name] = $status;
+    }
+
+    /**
+     * Get the persistent filename for the backup.
+     */
+    public static function getFileName(?string $name = null, bool $compress = true): string
+    {
+        if (self::$fileName === null) {
+            $date = date('Y-m-d_H-i-s');
+            $extension = $compress ? ".sql.gz" : ".sql";
+            $hex = bin2hex(random_bytes(4));
+
+            self::$fileName = "backup-{$name}-{$date}_{$hex}{$extension}";
+        }
+        return self::$fileName;
+    }
+}

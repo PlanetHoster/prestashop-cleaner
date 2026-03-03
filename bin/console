@@ -1,0 +1,79 @@
+#!/usr/bin/env php
+<?php
+
+require __DIR__ . '/../vendor/autoload.php';
+
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\ConsoleOutput;
+use App\Commands\ConfigShowCommand;
+use App\Commands\DbStatsCommand;
+use App\Commands\DbBackupCommand;
+use App\Commands\DbCleanCommand;
+use App\Commands\S3UploadCommand;
+use App\Commands\S3PruneCommand;
+use App\Commands\RunAllCommand;
+use App\Commands\SummaryCommand;
+use Dotenv\Dotenv;
+use Dotenv\Exception\InvalidPathException;
+
+// Error Handling & Environment
+error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+
+try {
+    $dotenv = Dotenv::createImmutable(__DIR__ . '/../');
+    $dotenv->load();
+    $dotenv->required(['PS_PATH', 'LOG_RETENTION_ROWS', 'LOG_RETENTION_DAYS'])->notEmpty();
+} catch (InvalidPathException $e) {
+    fwrite(STDERR, "Error: The .env file is missing. Please create one based on .env.example\n");
+    exit(1);
+} catch (\Exception $e) {
+    fwrite(STDERR, "Configuration Error: " . $e->getMessage() . "\n");
+    exit(1);
+}
+
+$application = new Application('PrestaShop Cleaner', '1.0.0');
+$psPath = $_ENV['PS_PATH'];
+
+// Command Registrations
+$application->add(new ConfigShowCommand($psPath));
+$application->add(new DbStatsCommand($psPath));
+$application->add(new DbBackupCommand($psPath));
+$application->add(new DbCleanCommand($psPath));
+$application->add(new S3UploadCommand($psPath));
+$application->add(new S3PruneCommand($psPath));
+$application->add(new SummaryCommand($psPath));
+
+$runAll = new RunAllCommand($psPath);
+$application->add($runAll);
+$application->setDefaultCommand($runAll->getName(), false);
+
+// Execution Flow
+$input = new ArgvInput();
+$output = new ConsoleOutput();
+$commandName = $input->getFirstArgument();
+
+try {
+    // Show config at start (unless user specifically asked for it)
+    if ($commandName !== 'config:show') {
+        $configShow = $application->find('config:show');
+        $configShow->run(new ArrayInput([]), $output);
+    }
+
+    $application->run($input, $output);
+
+} catch (\Throwable $e) {
+    $output->writeln("\n<error>Critical Failure: " . $e->getMessage() . "</error>");
+    exit(1);
+} finally {
+    // Always show the summary (unless the user explicitly ran just the summary)
+    if ($commandName !== 'run:summary') {
+        try {
+            $summary = $application->find('run:summary');
+            $summary->run(new ArrayInput([]), $output);
+        } catch (\Exception $e) {
+            // Silence summary errors to prevent messy exits
+        }
+    }
+}

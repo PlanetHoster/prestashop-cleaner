@@ -11,7 +11,8 @@ composer.lock
 Thumbs.db
 
 # Environment / Secrets
-.env
+/vendor/
+/.env
 
 # Cache & logs
 *.log
