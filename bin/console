@@ -18,8 +18,16 @@ use App\Commands\SummaryCommand;
 use Dotenv\Dotenv;
 use Dotenv\Exception\InvalidPathException;
 
-// Error Handling & Environment
-error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+// Parse input first so verbosity flags are available immediately
+$input = new ArgvInput();
+
+// Error Handling — full output in debug mode (-vvv)
+if ($input->hasParameterOption(['-vvv', '--verbose=3'])) {
+    ini_set('display_errors', '1');
+    error_reporting(E_ALL);
+} else {
+    error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+}
 
 try {
     $dotenv = Dotenv::createImmutable(__DIR__ . '/../');
@@ -50,7 +58,6 @@ $application->add($runAll);
 $application->setDefaultCommand($runAll->getName(), false);
 
 // Execution Flow
-$input = new ArgvInput();
 $output = new ConsoleOutput();
 $commandName = $input->getFirstArgument();
 

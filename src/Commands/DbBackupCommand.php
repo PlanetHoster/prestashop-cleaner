@@ -10,14 +10,22 @@ use App\Utility\ScriptState;
 /**
  * Class DbBackupCommand
  * Handles database dumping with compression and signal safety.
+ *
+ * Verbosity levels:
+ *   default : Backup filename + final size.
+ *   -v      : Compression mode, target path.
+ *   -vv     : Full mysqldump command (password redacted).
  */
 class DbBackupCommand extends BaseCommand
 {
     /** @var string The console command name */
     protected static $defaultName = 'db:backup';
 
-    private ?string $currentBackupFile = null;
-    private ?Process $process = null;
+    /** @var string|null */
+    private $currentBackupFile = null;
+
+    /** @var Process|null */
+    private $process = null;
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
@@ -49,7 +57,6 @@ class DbBackupCommand extends BaseCommand
         $output->writeln("<info>  Destination: " . $this->currentBackupFile . "</info>", OutputInterface::VERBOSITY_VERBOSE);
 
         try {
-            // 'MYSQL_PWD' env var to pass the password securely
             $env = ['MYSQL_PWD' => $this->config['password']];
             $dumpCmd = sprintf(
                 'mysqldump -h %s -u %s %s --single-transaction --no-tablespaces --quick',
@@ -83,7 +90,7 @@ class DbBackupCommand extends BaseCommand
 
             $output->writeln("<info>Success! Local size: $size</info>");
 
-            // Set currentBackupFile to null so the 'finally' block doesn't delete it
+            // Set to null so the finally block doesn't delete a good backup
             $this->currentBackupFile = null;
             ScriptState::setCommandStatus(self::$defaultName, 1);
             return 0;
@@ -97,7 +104,7 @@ class DbBackupCommand extends BaseCommand
     }
 
     /**
-     * Handle Ctrl+C or Kill signals
+     * Handle Ctrl+C or Kill signals.
      */
     public function manualSignalHandler(int $signal): void
     {
@@ -107,7 +114,7 @@ class DbBackupCommand extends BaseCommand
     }
 
     /**
-     * Clean up processes and partial files
+     * Clean up processes and partial files.
      */
     private function cleanup(): void
     {
@@ -115,7 +122,7 @@ class DbBackupCommand extends BaseCommand
             $this->process->stop(0);
         }
 
-        // If currentBackupFile is NOT null, it means the command failed/interrupted
+        // If currentBackupFile is not null, it means the command failed/interrupted
         if ($this->currentBackupFile && file_exists($this->currentBackupFile)) {
             unlink($this->currentBackupFile);
         }

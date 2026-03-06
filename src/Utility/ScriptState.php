@@ -8,24 +8,35 @@ namespace App\Utility;
  */
 class ScriptState
 {
-    private static ?string $fileName = null;
-    private static ?float $startTime = null;
-    public static ?string $psVersion = null;
-    public static ?string $psFSVersion = null;
+    /** @var string|null */
+    private static $fileName = null;
+
+    /** @var float|null */
+    private static $startTime = null;
+
+    /** @var string|null */
+    public static $psVersion = null;
+
+    /** @var string|null */
+    public static $psFSVersion = null;
 
     /** @var array<string, int> 0 = Failed/Started, 1 = Success */
-    public static array $commandStatuses = [];
-    
+    public static $commandStatuses = [];
+
     /** @var array<string, array{rows: int, size: float}> Table metrics */
-    public static array $beforeStats = [];
-    public static array $afterStats = [];
-    
-    /** @var float Metrics for the summary */
-    public static float $totalSavedMb = 0.0;
-    public static int $totalDeletedRows = 0;
+    public static $beforeStats = [];
+
+    /** @var array */
+    public static $afterStats = [];
+
+    /** @var float */
+    public static $totalSavedMb = 0.0;
+
+    /** @var int */
+    public static $totalDeletedRows = 0;
 
     /** @var array|null Cached list of verified target tables */
-    public static ?array $verifiedTables = null;
+    public static $verifiedTables = null;
 
     /**
      * Start the clock if not already started.
@@ -42,7 +53,8 @@ class ScriptState
      */
     public static function getDuration(): float
     {
-        if (self::$startTime === null) return 0.0;
+        if (self::$startTime === null)
+            return 0.0;
         return round(microtime(true) - self::$startTime, 2);
     }
 

@@ -13,6 +13,11 @@ use PDO;
  * Handles the purging of log and statistics tables in PrestaShop.
  * Supports date-based retention and row-count-based limits using batched deletes
  * to prevent database locking and excessive memory usage.
+ *
+ * Verbosity levels:
+ *   default : Section headers, final results table, errors, warnings requiring action.
+ *   -v      : Per-table decisions (skipped / truncated / CLI ran), deleted row counts.
+ *   -vv     : Purge step detail (by date / row limit), shell command output on failure.
  */
 class DbCleanCommand extends BaseCommand
 {
@@ -20,13 +25,13 @@ class DbCleanCommand extends BaseCommand
     protected static $defaultName = 'db:clean';
 
     /** @var int Number of rows to delete per query batch */
-    private int $batchSize;
+    private $batchSize;
 
     /** @var int Milliseconds to sleep between batches to prevent DB lock/CPU spike */
-    private int $sleep;
+    private $sleep;
 
     /** @var array Before-stats snapshot loaded at construction time */
-    public array $beforeStats = [];
+    public $beforeStats = [];
 
     /**
      * DbCleanCommand constructor.
@@ -36,7 +41,6 @@ class DbCleanCommand extends BaseCommand
     {
         parent::__construct($psPath);
 
-        // Ensure limits use a positive integer
         $this->batchSize = max(1, (int) ($_ENV['CLEANUP_BATCH_SIZE'] ?? 5000));
         $this->sleep = max(0, (int) ($_ENV['CLEANUP_SLEEP_MS'] ?? 10));
         $this->beforeStats = $this->getTableBeforeStats();
@@ -50,7 +54,6 @@ class DbCleanCommand extends BaseCommand
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        // Register start (defaults to 0/failed)
         ScriptState::setCommandStatus(self::$defaultName, 0);
 
         if (!$this->config) {
@@ -170,7 +173,6 @@ class DbCleanCommand extends BaseCommand
             }
         }
 
-        // Always show deleted count at -v so user can see something happened
         $output->writeln(
             "<info>      Deleted: " . number_format($tableDeleted) . " rows</info>",
             OutputInterface::VERBOSITY_VERBOSE
@@ -204,7 +206,6 @@ class DbCleanCommand extends BaseCommand
         $table = $this->getTablePrefix() . 'layered_filter_block';
         $tableStats = $this->beforeStats[$table] ?? null;
 
-        // Table doesn't exist or wasn't in our target list
         if ($tableStats === null) {
             $output->writeln("<comment>  $table not found in stats, skipping.</comment>", OutputInterface::VERBOSITY_VERBOSE);
             return;
@@ -226,7 +227,6 @@ class DbCleanCommand extends BaseCommand
         $fsVersion = $this->getPsFSVersion();
         $psConsole = $this->psPath . '/bin/console';
 
-        // -v: always show when we're actually taking action
         $output->writeln(
             "<info>  - $table: {$sizeMb} MB exceeds limit ({$maxMb} MB) — action required.</info>",
             OutputInterface::VERBOSITY_VERBOSE
@@ -251,7 +251,6 @@ class DbCleanCommand extends BaseCommand
                 return;
             }
 
-            // CLI failed — show error always, dump output only at -vv
             $output->writeln("<error>  CLI command failed (exit $returnCode). Falling back to truncate.</error>");
             foreach ($shellOutput as $line) {
                 $output->writeln("<comment>  $line</comment>", OutputInterface::VERBOSITY_VERY_VERBOSE);
@@ -259,7 +258,6 @@ class DbCleanCommand extends BaseCommand
             // Fall through to truncate
         }
 
-        // Explain why we're truncating (at -v)
         if ($fsVersion === null) {
             $output->writeln("<comment>  ps_facetedsearch not installed (orphan table).</comment>", OutputInterface::VERBOSITY_VERBOSE);
         } else {
@@ -269,7 +267,6 @@ class DbCleanCommand extends BaseCommand
             );
         }
 
-        // The warning about manual reindex is always shown — user needs to act on this
         $output->writeln("<comment>    $table truncated. Re-index manually: Back-office > Modules > Faceted Search > Index</comment>");
         $this->truncateFacetedTable($table, $output);
     }
@@ -309,7 +306,7 @@ class DbCleanCommand extends BaseCommand
                 $name,
                 number_format($b['rows']),
                 number_format($a['rows']),
-                number_format($saved, 2)
+                number_format($saved, 2),
             ]);
         }
 

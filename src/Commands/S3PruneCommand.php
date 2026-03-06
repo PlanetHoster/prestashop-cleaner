@@ -10,6 +10,11 @@ use App\Utility\ScriptState;
 /**
  * Class S3PruneCommand
  * Rotates S3 backups by keeping only the N most recent files.
+ *
+ * Verbosity levels:
+ *   default : Final outcome only (pruned N files / nothing to prune / skipped).
+ *   -v      : Lists each file marked for deletion.
+ *   -vv     : S3 pagination debug, full object listing.
  */
 class S3PruneCommand extends BaseCommand
 {
@@ -18,7 +23,6 @@ class S3PruneCommand extends BaseCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        // Register start (defaults to 0/failed)
         ScriptState::setCommandStatus(self::$defaultName, 0);
 
         $retentionLimit = max(0, (int) ($_ENV['BACKUP_RETENTION_NUMBER'] ?? 3));
@@ -72,13 +76,10 @@ class S3PruneCommand extends BaseCommand
             }
 
             // Sort newest first
-            usort(
-                $files,
-                fn($a, $b) =>
-                $b['LastModified']->getTimestamp() <=> $a['LastModified']->getTimestamp()
-            );
+            usort($files, function ($a, $b) {
+                return $b['LastModified']->getTimestamp() <=> $a['LastModified']->getTimestamp();
+            });
 
-            // Identify files to delete
             $toDelete = [];
             if (count($files) > $retentionLimit) {
                 foreach (array_slice($files, $retentionLimit) as $file) {
@@ -87,7 +88,6 @@ class S3PruneCommand extends BaseCommand
                 }
             }
 
-            // Perform batch deletion
             if (!empty($toDelete)) {
                 $s3->deleteObjects([
                     'Bucket' => $bucket,

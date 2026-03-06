@@ -13,16 +13,16 @@ use App\Utility\ScriptState;
 abstract class BaseCommand extends Command
 {
     /** @var string Root path to PrestaShop */
-    protected string $psPath;
+    protected $psPath;
 
     /** @var string Local directory for database backups */
-    protected string $backupDir;
+    protected $backupDir;
 
     /** @var array|null Database credentials and prefix */
-    protected ?array $config = null;
+    protected $config = null;
 
     /** @var \PDO|null */
-    protected ?\PDO $db = null;
+    protected $db = null;
 
     public function __construct(string $psPath)
     {
@@ -131,7 +131,7 @@ abstract class BaseCommand extends Command
     }
 
     /**
-     * Maps tables to their date columns for smart purging.
+     * Returns the configured table prefix.
      */
     protected function getTablePrefix(): string
     {
@@ -179,7 +179,7 @@ abstract class BaseCommand extends Command
     }
 
     /**
-     * shared utility to fetch row counts and size for target tables.
+     * Shared utility to fetch row counts and size for target tables.
      * Uses ScriptState to avoid redundant queries during the same execution.
      */
     protected function getTableStats(): array
@@ -208,7 +208,7 @@ abstract class BaseCommand extends Command
         foreach ($results as $row) {
             $stats[$row['name']] = [
                 'rows' => (int) $row['rows'],
-                'size' => (float) $row['size_mb']
+                'size' => (float) $row['size_mb'],
             ];
         }
 
@@ -216,18 +216,15 @@ abstract class BaseCommand extends Command
     }
 
     /**
-     * shared utility to fetch row counts before operations.
+     * Shared utility to fetch row counts before operations.
      */
     protected function getTableBeforeStats(): array
     {
-        // Return cached version if we already found it during this session
         if (!empty(ScriptState::$beforeStats)) {
             return ScriptState::$beforeStats;
         }
 
-        // Fetch stats and store in ScriptState
         ScriptState::$beforeStats = $this->getTableStats();
-
         return ScriptState::$beforeStats;
     }
 
@@ -238,12 +235,10 @@ abstract class BaseCommand extends Command
      */
     protected function getPsVersion(): ?string
     {
-        // Return cached version if we already found it during this session
         if (ScriptState::$psVersion !== null) {
             return ScriptState::$psVersion;
         }
 
-        // Regex Parsing
         $filesToCheck = [
             $this->psPath . '/config/settings.inc.php' => "/define\(['\"]_PS_VERSION_['\"],\s*['\"]([^'\"]+)['\"]\);/",
             $this->psPath . '/src/Core/Kernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/",
@@ -260,7 +255,7 @@ abstract class BaseCommand extends Command
             }
         }
 
-        // Sandboxed Require
+        // Sandboxed Require fallback
         $configPath = $this->psPath . '/config/config.inc.php';
         if (file_exists($configPath) && function_exists('exec')) {
             $command = sprintf(
@@ -286,7 +281,7 @@ abstract class BaseCommand extends Command
 
     /**
      * Detects the ps_facetedsearch module version.
-     * @return string|null The version (e.g. '8.7.0', '4.0.0') or null if detection fails.
+     * @return string|null The version (e.g. '4.0.0') or null if detection fails.
      */
     protected function getPsFSVersion(): ?string
     {

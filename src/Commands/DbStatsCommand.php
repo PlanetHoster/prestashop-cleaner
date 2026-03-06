@@ -55,7 +55,7 @@ class DbStatsCommand extends BaseCommand
 
         $tableReport->render();
 
-        $output->writeln("\n<info>Current Bloat: {$totalSizeMb} MB</info>",);
+        $output->writeln("\n<info>Current Bloat: {$totalSizeMb} MB</info>");
 
         // Mark as success
         ScriptState::setCommandStatus(self::$defaultName, 1);
