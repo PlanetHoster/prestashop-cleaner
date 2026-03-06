@@ -59,7 +59,7 @@ class DbBackupCommand extends BaseCommand
         try {
             $env = ['MYSQL_PWD' => $this->config['password']];
             $dumpCmd = sprintf(
-                'mysqldump -h %s -u %s %s --single-transaction --no-tablespaces --quick',
+                'mysqldump -h %s -u %s %s --routines --triggers --events --single-transaction --no-tablespaces --quick',
                 escapeshellarg($this->config['host']),
                 escapeshellarg($this->config['user']),
                 escapeshellarg($this->config['name'])
