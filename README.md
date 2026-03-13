@@ -10,6 +10,7 @@ Designed to run as a cron job on shared hosting environments where direct DB acc
   - [Table of Contents](#table-of-contents)
   - [Requirements](#requirements)
   - [Installation](#installation)
+    - [Running with an alternate PHP version](#running-with-an-alternate-php-version)
   - [Configuration](#configuration)
   - [Usage](#usage)
     - [Run the full pipeline (default)](#run-the-full-pipeline-default)
@@ -23,7 +24,7 @@ Designed to run as a cron job on shared hosting environments where direct DB acc
 
 ## Requirements
 
-- PHP >= 7.4
+- PHP >= 7.2.5
 - `composer` available in PATH
 - `mysqldump` available in PATH
 - A running PrestaShop installation (1.7+)
@@ -38,6 +39,35 @@ cp .env.example .env
 ```
 
 Then edit `.env` with your values.
+
+You can then test it with the command:
+
+```bash
+bin/console config:show
+```
+
+### Running with an alternate PHP version
+
+If your system's default PHP is below 7.2.5, you can use an alternate version (CloudLinux example).
+
+First, check which versions are available:
+```bash
+ls /opt/alt/ | grep php
+```
+
+Then run with the desired version:
+
+```bash
+/opt/alt/php80/usr/bin/php -d extension=pdo.so -d extension=pdo_mysql.so bin/console config:show
+```
+
+For convenience, you can define an alias (replace `php80` with your available version):
+```bash
+# Add to ~/.bashrc to make it persistent
+alias php80='/opt/alt/php80/usr/bin/php -d extension=pdo.so -d extension=pdo_mysql.so'
+
+php80 bin/console config:show
+```
 
 ## Configuration
 
