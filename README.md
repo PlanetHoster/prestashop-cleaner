@@ -11,6 +11,7 @@ Designed to run as a cron job on shared hosting environments where direct DB acc
   - [Requirements](#requirements)
   - [Installation](#installation)
     - [Running with an alternate PHP version](#running-with-an-alternate-php-version)
+    - [Setting a cron job](#setting-a-cron-job)
   - [Configuration](#configuration)
   - [Usage](#usage)
     - [Run the full pipeline (default)](#run-the-full-pipeline-default)
@@ -25,12 +26,14 @@ Designed to run as a cron job on shared hosting environments where direct DB acc
 ## Requirements
 
 - PHP >= 7.2.5
+  - Required extensions: pdo_mysql, xmlwriter
 - `composer` available in PATH
 - `mysqldump` available in PATH
-- A running PrestaShop installation (1.7+)
+- A running PrestaShop installation (1.6+)
 - An S3-compatible storage bucket
 
 ## Installation
+
 ```bash
 git clone https://github.com/PlanetHoster/prestashop-cleaner.git
 cd prestashop-cleaner
@@ -48,25 +51,42 @@ bin/console config:show
 
 ### Running with an alternate PHP version
 
-If your system's default PHP is below 7.2.5, you can use an alternate version (CloudLinux example).
+If your system's default PHP version is below 7.2.5, you can manually specify a higher version (CloudLinux example).
 
-First, check which versions are available:
+First, check which versions are available on your server:
+
 ```bash
 ls /opt/alt/ | grep php
 ```
 
-Then run with the desired version:
+Then, run your command using the absolute path to that version, manually enabling the required extensions:
 
 ```bash
-/opt/alt/php80/usr/bin/php -d extension=pdo.so -d extension=pdo_mysql.so bin/console config:show
+/opt/alt/php80/usr/bin/php -d extension=pdo.so -d extension=pdo_mysql.so -d extension=xmlwriter.so bin/console config:show
 ```
 
-For convenience, you can define an alias (replace `php80` with your available version):
-```bash
-# Add to ~/.bashrc to make it persistent
-alias php80='/opt/alt/php80/usr/bin/php -d extension=pdo.so -d extension=pdo_mysql.so'
+For convenience, you can define an **alias** in your `~/.bashrc` file to make this version your default for this project:
 
+```bash
+# Add to ~/.bashrc and run 'source ~/.bashrc' to apply
+alias php80='/opt/alt/php80/usr/bin/php \
+  -d extension=pdo.so \
+  -d extension=pdo_mysql.so \
+  -d extension=xmlwriter.so'
+
+# Now you can just use:
 php80 bin/console config:show
+```
+
+### Setting a cron job
+
+When setting up a cron job, it is best practice to use **absolute paths** for both the PHP binary and the script. This ensures that changes to the server's default PHP version won't break your script.
+
+**Example: Running at 3:00 AM every Sunday (PHP 8.0 CloudLinux)**
+
+```bash
+MAILTO=reports@domain.com
+0 3 * * 0 /opt/alt/php80/usr/bin/php -d extension=pdo.so -d extension=pdo_mysql.so -d extension=xmlwriter.so /home/username/prestashop-cleaner/bin/console 2>&1
 ```
 
 ## Configuration
@@ -89,7 +109,7 @@ FACETED_SEARCH_MAX_MB=512
 BACKUP_RETENTION_NUMBER=3
 
 # --- Backups ---
-# Local directory for temporary backup files 
+# Local directory for temporary backup files
 # (Supports ~ for home directory)
 LOCAL_BACKUP_PATH="~/backups-prestashop-cleaner"
 # Distant directory for backups
@@ -115,6 +135,7 @@ S3_BUCKET="your_bucket_name"
 ## Usage
 
 ### Run the full pipeline (default)
+
 ```bash
 php bin/console
 # or explicitly:
@@ -122,6 +143,7 @@ php bin/console run
 ```
 
 ### Run individual commands
+
 ```bash
 php bin/console config:show    # Check resolved config and DB connection
 php bin/console db:stats       # Show current table sizes
@@ -132,6 +154,7 @@ php bin/console db:clean       # Purge log tables
 ```
 
 ### Verbosity
+
 ```bash
 php bin/console        # Default: headers, results table, errors
 php bin/console -v     # Verbose: per-table decisions, row counts, S3 activity
@@ -140,18 +163,19 @@ php bin/console -vv    # Debug: purge step detail, shell output, mysqldump comma
 
 ## Commands
 
-| Command | Purpose |
-|---|---|
+| Command       | Purpose                                                                        |
+| ------------- | ------------------------------------------------------------------------------ |
 | `config:show` | Display resolved config and DB connection info. Runs automatically at startup. |
-| `db:stats` | Show current row count and size of target tables. |
-| `db:backup` | Dump the database to a local `.sql` or `.sql.gz` file. |
-| `s3:upload` | Upload the local dump to S3, then delete the local file. |
-| `s3:prune` | Rotate S3 backups, keeping only the N most recent. |
-| `db:clean` | Purge bloated log/stats tables and handle Faceted Search. |
-| `run` | Default: chains the full pipeline in order. |
-| `run:summary` | Print execution report. Runs automatically after every command. |
+| `db:stats`    | Show current row count and size of target tables.                              |
+| `db:backup`   | Dump the database to a local `.sql` or `.sql.gz` file.                         |
+| `s3:upload`   | Upload the local dump to S3, then delete the local file.                       |
+| `s3:prune`    | Rotate S3 backups, keeping only the N most recent.                             |
+| `db:clean`    | Purge bloated log/stats tables and handle Faceted Search.                      |
+| `run`         | Default: chains the full pipeline in order.                                    |
+| `run:summary` | Print execution report. Runs automatically after every command.                |
 
 ## Pipeline
+
 ```
 config:show (auto)
     |
@@ -181,15 +205,15 @@ Both apply per table. Setting either to `0` disables that check. Setting both lo
 
 ### Target Tables
 
-| Table | Date Column |
-|---|---|
-| `ps_connections` | `date_add` |
-| `ps_connections_source` | `date_add` |
-| `ps_log` | `date_add` |
-| `ps_statssearch` | `date_add` |
-| `ps_pagenotfound` | `date_add` |
-| `ps_guest` | *(row count only)* |
-| `ps_layered_filter_block` | *(size-based, see below)* |
+| Table                     | Date Column               |
+| ------------------------- | ------------------------- |
+| `ps_connections`          | `date_add`                |
+| `ps_connections_source`   | `date_add`                |
+| `ps_log`                  | `date_add`                |
+| `ps_statssearch`          | `date_add`                |
+| `ps_pagenotfound`         | `date_add`                |
+| `ps_guest`                | _(row count only)_        |
+| `ps_layered_filter_block` | _(size-based, see below)_ |
 
 ## Faceted Search (`ps_layered_filter_block`)
 
@@ -197,10 +221,10 @@ This table is handled separately. Its bloat comes from large serialized blobs, n
 
 Action is triggered when the table exceeds `FACETED_SEARCH_MAX_MB`. Strategy depends on PrestaShop version:
 
-| PS Version | Strategy |
-|---|---|
-| 9.0+ | `prestashop:search:index --full` via CLI, fallback to TRUNCATE on failure |
-| 8.x and below | TRUNCATE + reminder to reindex from back-office |
-| Module not installed | TRUNCATE silently |
+| PS Version           | Strategy                                                                  |
+| -------------------- | ------------------------------------------------------------------------- |
+| 9.0+                 | `prestashop:search:index --full` via CLI, fallback to TRUNCATE on failure |
+| 8.x and below        | TRUNCATE + reminder to reindex from back-office                           |
+| Module not installed | TRUNCATE silently                                                         |
 
 > After truncating on PS 8.x, reindex manually: **Back-office > Modules > Faceted Search > Index**.
