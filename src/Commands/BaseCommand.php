@@ -105,6 +105,18 @@ abstract class BaseCommand extends Command
             $prefix . 'pagenotfound',
         ];
 
+        // Check if legacy tables are present
+        $legacyTables = [
+            $prefix . 'connections_page',
+            $prefix . 'page_viewed',
+        ];
+
+        foreach ($legacyTables as $legacyTable) {
+            if ($this->tableExists($legacyTable)) {
+                $tables[] = $legacyTable;
+            }
+        }
+
         // Check if Faceted Search is installed/used
         $facetedTable = $prefix . 'layered_filter_block';
         if ($this->tableExists($facetedTable)) {
