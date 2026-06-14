@@ -39,7 +39,7 @@ class DbBackupCommand extends BaseCommand
         }
 
         if (!$this->config) {
-            $output->writeln("<error>PrestaShop configuration could not be loaded.</error>");
+            $output->writeln("<error>PrestaShop configuration could not be loaded. Check your PS_PATH.</error>");
             return 1;
         }
 

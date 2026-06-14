@@ -25,6 +25,11 @@ class S3PruneCommand extends BaseCommand
     {
         ScriptState::setCommandStatus(self::$defaultName, 0);
 
+        if (!$this->config) {
+            $output->writeln("<error>PrestaShop configuration could not be loaded. Check your PS_PATH.</error>");
+            return 1;
+        }
+
         $retentionLimit = max(0, (int) ($_ENV['BACKUP_RETENTION_NUMBER'] ?? 3));
 
         if ($retentionLimit === 0) {

@@ -5,13 +5,24 @@ namespace App\Utility;
 /**
  * Class PrestaConfig
  * Extracts database credentials from PrestaShop configuration files.
+ *
+ * @package App\Utility
  */
 class PrestaConfig
 {
     /**
-     * @param string $psPath
-     * @return array{host: string, name: string, user: string, password: string, prefix: string, port: string}
-     * @throws \Exception
+     * Extracts database credentials from the filesystem.
+     *
+     * @param string $psPath The absolute path to the PrestaShop root directory.
+     * @return array {
+     * @var string $host     Database host.
+     * @var string $name     Database name.
+     * @var string $user     Database user.
+     * @var string $password Database password.
+     * @var string $prefix   Database table prefix.
+     * @var string $port     Database port.
+     * }
+     * @throws \Exception If no configuration files are found.
      */
     public static function getDatabaseCredentials(string $psPath): array
     {
@@ -36,6 +47,7 @@ class PrestaConfig
             $user = $params['database_user'] ?? '';
             $password = $params['database_password'] ?? '';
             $prefix = $params['database_prefix'] ?? 'ps_';
+
         } elseif (file_exists($legacyPath)) {
             require_once $legacyPath;
 
@@ -49,7 +61,7 @@ class PrestaConfig
             throw new \Exception("PrestaShop configuration file not found at $modernPath or $legacyPath");
         }
 
-        // Logic to split "host:port" if present
+        // Logic to split "host:port" if present in the host string
         if (strpos($rawHost, ':') !== false) {
             list($cleanHost, $portFromHost) = explode(':', $rawHost, 2);
             $rawHost = $cleanHost;

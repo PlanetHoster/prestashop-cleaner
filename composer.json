@@ -22,7 +22,10 @@
       "symfony/flex": true
     },
     "audit": {
-        "ignore": ["PKSA-dxyf-6n16-t87m"]
+      "ignore": [
+        "PKSA-dxyf-6n16-t87m",
+        "PKSA-4t1p-xpk2-nsss"
+      ]
     }
   },
   "require": {

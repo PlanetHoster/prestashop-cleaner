@@ -24,6 +24,34 @@ abstract class BaseCommand extends Command
     /** @var \PDO|null */
     protected $db = null;
 
+    /** Core tables that are always targeted (without prefix).
+     * @var array
+     */
+    protected static $coreTables = [
+        'connections',
+        'connections_source',
+        'guest',
+        'log',
+        'statssearch',
+        'pagenotfound',
+    ];
+
+    /** Optional legacy tables — included only if they exist in the DB (without prefix).
+     * @var array
+     */
+    protected static $legacyTables = [
+        'connections_page',
+        'page_viewed',
+    ];
+
+    /**
+     * Optional module tables — included only if they exist in the DB (without prefix).
+     * @var array
+     */
+    protected static $optionalTables = [
+        'layered_filter_block',
+    ];
+
     public function __construct(string $psPath)
     {
         // Initialize global timer immediately
@@ -54,7 +82,7 @@ abstract class BaseCommand extends Command
     {
         if (strpos($path, '~') === 0) {
             $home = getenv('HOME') ?: ($_SERVER['HOME'] ?? '');
-            $path = str_replace('~', rtrim($home, '/'), $path);
+            $path = preg_replace('/^~/', rtrim($home, '/'), $path);
         }
         return $path;
     }
@@ -85,6 +113,19 @@ abstract class BaseCommand extends Command
     }
 
     /**
+     * Returns every table name this tool may ever touch, verified or not.
+     * Used for security whitelisting.
+     */
+    protected function getAllowedTables(): array
+    {
+        $prefix = $this->getTablePrefix();
+        $all = array_merge(self::$coreTables, self::$legacyTables, self::$optionalTables);
+        return array_map(function (string $t) use ($prefix) {
+            return $prefix . $t;
+        }, $all);
+    }
+
+    /**
      * Centralized list of tables. 
      * Dynamically checks if optional tables (like faceted search) exist.
      */
@@ -96,31 +137,22 @@ abstract class BaseCommand extends Command
 
         $prefix = $this->getTablePrefix();
 
-        $tables = [
-            $prefix . 'connections',
-            $prefix . 'connections_source',
-            $prefix . 'guest',
-            $prefix . 'log',
-            $prefix . 'statssearch',
-            $prefix . 'pagenotfound',
-        ];
+        $tables = array_map(function (string $t) use ($prefix) {
+            return $prefix . $t;
+        }, self::$coreTables);
 
-        // Check if legacy tables are present
-        $legacyTables = [
-            $prefix . 'connections_page',
-            $prefix . 'page_viewed',
-        ];
-
-        foreach ($legacyTables as $legacyTable) {
-            if ($this->tableExists($legacyTable)) {
-                $tables[] = $legacyTable;
+        foreach (self::$legacyTables as $name) {
+            $table = $prefix . $name;
+            if ($this->tableExists($table)) {
+                $tables[] = $table;
             }
         }
 
-        // Check if Faceted Search is installed/used
-        $facetedTable = $prefix . 'layered_filter_block';
-        if ($this->tableExists($facetedTable)) {
-            $tables[] = $facetedTable;
+        foreach (self::$optionalTables as $name) {
+            $table = $prefix . $name;
+            if ($this->tableExists($table)) {
+                $tables[] = $table;
+            }
         }
 
         ScriptState::$verifiedTables = $tables;
@@ -152,13 +184,23 @@ abstract class BaseCommand extends Command
 
     /**
      * Helper to check if a table exists in the current database.
+     * @param string $table
+     * @return bool
      */
-    protected function tableExists(string $tableName): bool
+    protected function tableExists(string $table): bool
     {
+        // Strict Whitelisting against allowed tables
+        if (!in_array($table, $this->getAllowedTables(), true)) {
+            throw new \InvalidArgumentException("Security Alert: Attempted to query an unauthorized table: '$table'");
+        }
+
         try {
             $pdo = $this->getDatabase();
-            $result = $pdo->query("SHOW TABLES LIKE '$tableName'");
-            return $result->rowCount() > 0;
+
+            $stmt = $pdo->prepare("SHOW TABLES LIKE :tableName");
+            $stmt->execute([':tableName' => $table]);
+
+            return $stmt->rowCount() > 0;
         } catch (\Exception $e) {
             return false;
         }
@@ -200,8 +242,9 @@ abstract class BaseCommand extends Command
         $tables = $this->getTargetTables();
         $dbName = $this->config['name'];
 
-        if (empty($tables))
+        if (empty($tables)) {
             return [];
+        }
 
         $inQuery = implode(',', array_fill(0, count($tables), '?'));
         $sql = "SELECT 
@@ -254,7 +297,7 @@ abstract class BaseCommand extends Command
         $filesToCheck = [
             $this->psPath . '/config/settings.inc.php' => "/define\(['\"]_PS_VERSION_['\"],\s*['\"]([^'\"]+)['\"]\);/",
             $this->psPath . '/src/Core/Kernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/",
-            $this->psPath . '/app/AppKernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/"
+            $this->psPath . '/app/AppKernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/",
         ];
 
         foreach ($filesToCheck as $file => $pattern) {
@@ -270,9 +313,13 @@ abstract class BaseCommand extends Command
         // Sandboxed Require fallback
         $configPath = $this->psPath . '/config/config.inc.php';
         if (file_exists($configPath) && function_exists('exec')) {
+
+            // Escape the path variable for system arguments
+            $safeConfigPath = escapeshellarg($configPath);
+
             $command = sprintf(
-                'php -r "define(\'_PS_MODE_DEV_\', false); @require \'%s\'; echo defined(\'_PS_VERSION_\') ? _PS_VERSION_ : \'\';" 2>/dev/null',
-                $configPath
+                'php -r "define(\'_PS_MODE_DEV_\', false); @require %s; echo defined(\'_PS_VERSION_\') ? _PS_VERSION_ : \'\';" 2>/dev/null',
+                $safeConfigPath
             );
 
             $output = [];

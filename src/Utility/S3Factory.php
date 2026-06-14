@@ -12,7 +12,8 @@ class S3Factory
 {
     /**
      * Creates a pre-configured S3 client.
-     * * @throws \InvalidArgumentException If credentials are missing.
+     *
+     * @throws \InvalidArgumentException If credentials are missing.
      * @return S3Client
      */
     public static function create(): S3Client
@@ -24,10 +25,17 @@ class S3Factory
             throw new \InvalidArgumentException("S3 credentials missing in .env (S3_ACCESS_KEY/S3_SECRET_KEY)");
         }
 
+        $region = $_ENV['S3_REGION'] ?? null;
+        $endpoint = $_ENV['S3_ENDPOINT'] ?? null;
+
+        if (!$region || !$endpoint) {
+            throw new \InvalidArgumentException("S3 endpoint missing in .env (S3_REGION/S3_ENDPOINT)");
+        }
+
         return new S3Client([
             'version' => 'latest',
-            'region' => $_ENV['S3_REGION'] ?? 'ht2-storage',
-            'endpoint' => $_ENV['S3_ENDPOINT'] ?? 'https://ht2-storage.n0c.com:5443',
+            'region' => $region,
+            'endpoint' => $endpoint,
             'use_path_style_endpoint' => true,
             'credentials' => [
                 'key' => $key,

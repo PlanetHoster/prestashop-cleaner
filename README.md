@@ -22,6 +22,8 @@ Designed to run as a cron job on shared hosting environments where direct DB acc
   - [Retention Policy](#retention-policy)
     - [Target Tables](#target-tables)
   - [Faceted Search (`ps_layered_filter_block`)](#faceted-search-ps_layered_filter_block)
+  - [License](#license)
+  - [Credits](#credits)
 
 ## Requirements
 
@@ -228,3 +230,13 @@ Action is triggered when the table exceeds `FACETED_SEARCH_MAX_MB`. Strategy dep
 | Module not installed | TRUNCATE silently                                                         |
 
 > After truncating on PS 8.x, reindex manually: **Back-office > Modules > Faceted Search > Index**.
+
+## License
+
+This project is licensed under the GNU General Public License v3.0.
+
+## Credits
+
+Developed by Fabrice Quenneville.
+
+Special thanks to any libraries, APIs, or contributors.

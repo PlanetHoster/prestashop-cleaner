@@ -31,7 +31,7 @@ class DbCleanCommand extends BaseCommand
     private $sleep;
 
     /** @var array Before-stats snapshot loaded at construction time */
-    public $beforeStats = [];
+    private $beforeStats = [];
 
     /**
      * DbCleanCommand constructor.
@@ -42,8 +42,14 @@ class DbCleanCommand extends BaseCommand
         parent::__construct($psPath);
 
         $this->batchSize = max(1, (int) ($_ENV['CLEANUP_BATCH_SIZE'] ?? 5000));
-        $this->sleep = max(0, (int) ($_ENV['CLEANUP_SLEEP_MS'] ?? 10));
-        $this->beforeStats = $this->getTableBeforeStats();
+        
+        // Convert milliseconds from .env to microseconds for usleep()
+        $this->sleep = max(0, (int) ($_ENV['CLEANUP_SLEEP_MS'] ?? 100)) * 1000;
+
+        // Fetch stats immediately before any cleaning occurs
+        if ($this->config) {
+            $this->beforeStats = $this->getTableBeforeStats();
+        }
     }
 
     /**
@@ -57,7 +63,7 @@ class DbCleanCommand extends BaseCommand
         ScriptState::setCommandStatus(self::$defaultName, 0);
 
         if (!$this->config) {
-            $output->writeln("<error>PrestaShop configuration could not be loaded.</error>");
+            $output->writeln("<error>PrestaShop configuration could not be loaded. Check your PS_PATH.</error>");
             return 1;
         }
 
@@ -184,13 +190,27 @@ class DbCleanCommand extends BaseCommand
      * @param PDO $pdo
      * @param string $table
      * @return string|null The column name or null if not found.
+     * @throws \InvalidArgumentException If an untrusted table name is supplied.
      */
     private function getPrimaryKey(PDO $pdo, string $table): ?string
     {
-        $stmt = $pdo->prepare("SHOW KEYS FROM `$table` WHERE Key_name = 'PRIMARY'");
-        $stmt->execute();
+        // Strict Whitelisting against allowed tables
+        if (!in_array($table, $this->getAllowedTables(), true)) {
+            throw new \InvalidArgumentException("Security Alert: Attempted to query an unauthorized table: '$table'");
+        }
+
+        $sql = "SELECT COLUMN_NAME 
+                FROM information_schema.KEY_COLUMN_USAGE 
+                WHERE TABLE_SCHEMA = DATABASE() 
+                  AND TABLE_NAME = :table 
+                  AND CONSTRAINT_NAME = 'PRIMARY' 
+                LIMIT 1";
+
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute([':table' => $table]);
+        
         $res = $stmt->fetch();
-        return $res['Column_name'] ?? null;
+        return $res['COLUMN_NAME'] ?? null;
     }
 
     /**
@@ -244,7 +264,11 @@ class DbCleanCommand extends BaseCommand
 
         if ($cliCommand !== null) {
             $output->writeln("<info>  Running: php bin/console $cliCommand</info>", OutputInterface::VERBOSITY_VERBOSE);
-            exec("php $psConsole $cliCommand 2>&1", $shellOutput, $returnCode);
+            
+            // Neutralize spaces/special characters by escaping the path
+            $safeConsolePath = escapeshellarg($psConsole);
+            
+            exec("php $safeConsolePath $cliCommand 2>&1", $shellOutput, $returnCode);
 
             if ($returnCode === 0) {
                 $output->writeln("<info>    $table: index rebuilt via CLI.</info>");
@@ -273,11 +297,21 @@ class DbCleanCommand extends BaseCommand
 
     /**
      * Truncates the faceted search block table.
+     *
+     * @param string $table
+     * @param OutputInterface $output
+     * @throws \InvalidArgumentException If an untrusted table name is supplied.
      */
     private function truncateFacetedTable(string $table, OutputInterface $output): void
     {
+        // Strict Whitelisting against allowed tables
+        if (!in_array($table, $this->getAllowedTables(), true)) {
+            throw new \InvalidArgumentException("Security Alert: Attempted to truncate an unauthorized table: '$table'");
+        }
+
         $pdo = $this->getDatabase();
         $pdo->exec("TRUNCATE TABLE `$table`");
+        
         $output->writeln("<comment>  Truncated $table.</comment>", OutputInterface::VERBOSITY_VERBOSE);
     }
 
