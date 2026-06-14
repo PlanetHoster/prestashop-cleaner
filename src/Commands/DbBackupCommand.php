@@ -27,6 +27,13 @@ class DbBackupCommand extends BaseCommand
     /** @var Process|null */
     private $process = null;
 
+    /**
+     * Executes the database backup generation pipeline.
+     *
+     * @param InputInterface $input The input interface instance.
+     * @param OutputInterface $output The output interface instance.
+     * @return int Zero on successful completion, or one if a critical error occurs.
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         ScriptState::setCommandStatus(self::$defaultName, 0);
@@ -105,6 +112,9 @@ class DbBackupCommand extends BaseCommand
 
     /**
      * Handle Ctrl+C or Kill signals.
+     *
+     * @param int $signal The process signal code received.
+     * @return void
      */
     public function manualSignalHandler(int $signal): void
     {
@@ -115,6 +125,8 @@ class DbBackupCommand extends BaseCommand
 
     /**
      * Clean up processes and partial files.
+     *
+     * @return void
      */
     private function cleanup(): void
     {

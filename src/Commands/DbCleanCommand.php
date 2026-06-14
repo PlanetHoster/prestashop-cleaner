@@ -35,7 +35,9 @@ class DbCleanCommand extends BaseCommand
 
     /**
      * DbCleanCommand constructor.
+     *
      * @param string $psPath Path to the PrestaShop root directory.
+     * @return void
      */
     public function __construct(string $psPath)
     {
@@ -54,9 +56,10 @@ class DbCleanCommand extends BaseCommand
 
     /**
      * Executes the cleanup logic.
-     * @param InputInterface $input
-     * @param OutputInterface $output
-     * @return int Exit code
+     *
+     * @param InputInterface $input The console input interface.
+     * @param OutputInterface $output The console output interface.
+     * @return int Zero on successful completion, or one if a critical error occurs.
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
@@ -103,6 +106,7 @@ class DbCleanCommand extends BaseCommand
 
     /**
      * Performs batched deletion based on date and row count thresholds.
+     *
      * @param PDO $pdo The database connection.
      * @param string $table The table name to purge.
      * @param string|null $dateCol The column used for date filtering (if any).
@@ -187,8 +191,9 @@ class DbCleanCommand extends BaseCommand
 
     /**
      * Fetches the Primary Key column name for a given table.
-     * @param PDO $pdo
-     * @param string $table
+     *
+     * @param PDO $pdo The database connection.
+     * @param string $table The table name to query.
      * @return string|null The column name or null if not found.
      * @throws \InvalidArgumentException If an untrusted table name is supplied.
      */
@@ -220,6 +225,9 @@ class DbCleanCommand extends BaseCommand
      *   PS 9+  : prestashop:search:index --full (CLI)
      *   PS 8.x : no CLI available — TRUNCATE + manual reindex reminder
      *   No FS  : TRUNCATE silently (orphan table)
+     *
+     * @param OutputInterface $output The output interface instance.
+     * @return void
      */
     private function rebuildFacetedIndex(OutputInterface $output): void
     {
@@ -298,8 +306,9 @@ class DbCleanCommand extends BaseCommand
     /**
      * Truncates the faceted search block table.
      *
-     * @param string $table
-     * @param OutputInterface $output
+     * @param string $table The name of the table to truncate.
+     * @param OutputInterface $output The output interface instance.
+     * @return void
      * @throws \InvalidArgumentException If an untrusted table name is supplied.
      */
     private function truncateFacetedTable(string $table, OutputInterface $output): void
@@ -317,7 +326,8 @@ class DbCleanCommand extends BaseCommand
 
     /**
      * Renders a before-and-after comparison table and updates global saved space.
-     * @param OutputInterface $output
+     *
+     * @param OutputInterface $output The output interface instance.
      * @param array $tables List of tables cleaned.
      * @return void
      */

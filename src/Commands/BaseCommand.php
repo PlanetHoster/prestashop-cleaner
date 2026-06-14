@@ -52,6 +52,11 @@ abstract class BaseCommand extends Command
         'layered_filter_block',
     ];
 
+    /**
+     * BaseCommand constructor.
+     *
+     * @param string $psPath Path to the PrestaShop root directory.
+     */
     public function __construct(string $psPath)
     {
         // Initialize global timer immediately
@@ -77,6 +82,9 @@ abstract class BaseCommand extends Command
 
     /**
      * Resolves paths and handles the ~ shortcut for the home directory.
+     *
+     * @param string $path The path expression to evaluate.
+     * @return string The fully resolved absolute file path string.
      */
     protected function getResolvedPath(string $path): string
     {
@@ -89,6 +97,8 @@ abstract class BaseCommand extends Command
 
     /**
      * Get the full local path for the backup file.
+     *
+     * @return string The completed local backup file path.
      */
     protected function getLocalBackupPath(): string
     {
@@ -101,6 +111,8 @@ abstract class BaseCommand extends Command
 
     /**
      * Get the full S3 key (path) for the backup.
+     *
+     * @return string The completed S3 object key layout.
      */
     protected function getS3BackupKey(): string
     {
@@ -115,6 +127,8 @@ abstract class BaseCommand extends Command
     /**
      * Returns every table name this tool may ever touch, verified or not.
      * Used for security whitelisting.
+     *
+     * @return array The compiled collection of authorized full table names.
      */
     protected function getAllowedTables(): array
     {
@@ -128,6 +142,8 @@ abstract class BaseCommand extends Command
     /**
      * Centralized list of tables. 
      * Dynamically checks if optional tables (like faceted search) exist.
+     *
+     * @return array The list of fully qualified database table names verified to exist.
      */
     protected function getTargetTables(): array
     {
@@ -161,6 +177,10 @@ abstract class BaseCommand extends Command
 
     /**
      * Maps tables to their date columns for smart purging.
+     *
+     * @return array {
+     * @var string $table Full table name key mapping to its relative datetime tracking column value.
+     * }
      */
     protected function getTableDateColumns(): array
     {
@@ -176,6 +196,8 @@ abstract class BaseCommand extends Command
 
     /**
      * Returns the configured table prefix.
+     *
+     * @return string The prefix value assigned to PrestaShop database tables.
      */
     protected function getTablePrefix(): string
     {
@@ -184,8 +206,10 @@ abstract class BaseCommand extends Command
 
     /**
      * Helper to check if a table exists in the current database.
-     * @param string $table
-     * @return bool
+     *
+     * @param string $table The table name expression to verify.
+     * @return bool True if the table structure exists within the active catalog, otherwise false.
+     * @throws \InvalidArgumentException If an untrusted table name parameter expression is supplied.
      */
     protected function tableExists(string $table): bool
     {
@@ -208,6 +232,9 @@ abstract class BaseCommand extends Command
 
     /**
      * Get or create the PDO connection.
+     *
+     * @return \PDO The active database connection reference.
+     * @throws \Exception If database configuration parameters are missing or invalid.
      */
     protected function getDatabase(): \PDO
     {
@@ -235,6 +262,10 @@ abstract class BaseCommand extends Command
     /**
      * Shared utility to fetch row counts and size for target tables.
      * Uses ScriptState to avoid redundant queries during the same execution.
+     *
+     * @return array {
+     * @var array $table Compiled sub-array mapping row records count and size in MB.
+     * }
      */
     protected function getTableStats(): array
     {
@@ -272,6 +303,8 @@ abstract class BaseCommand extends Command
 
     /**
      * Shared utility to fetch row counts before operations.
+     *
+     * @return array The recorded historical metrics configuration map data structure.
      */
     protected function getTableBeforeStats(): array
     {
@@ -286,6 +319,7 @@ abstract class BaseCommand extends Command
     /**
      * Detects the PrestaShop version.
      * Uses a combination of Regex parsing (fast) and Sandboxed Require.
+     *
      * @return string|null The version (e.g. '8.2.1', '1.7.6.8') or null if detection fails.
      */
     protected function getPsVersion(): ?string
@@ -340,6 +374,7 @@ abstract class BaseCommand extends Command
 
     /**
      * Detects the ps_facetedsearch module version.
+     *
      * @return string|null The version (e.g. '4.0.0') or null if detection fails.
      */
     protected function getPsFSVersion(): ?string

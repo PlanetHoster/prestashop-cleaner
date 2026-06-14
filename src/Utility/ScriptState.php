@@ -40,6 +40,8 @@ class ScriptState
 
     /**
      * Start the clock if not already started.
+     *
+     * @return void
      */
     public static function startTimer(): void
     {
@@ -50,6 +52,8 @@ class ScriptState
 
     /**
      * Get total elapsed time in seconds.
+     *
+     * @return float The rounded duration since the timer started.
      */
     public static function getDuration(): float
     {
@@ -61,7 +65,10 @@ class ScriptState
 
     /**
      * Sets the status of a command.
-     * 0 = Started/Failed, 1 = Success
+     *
+     * @param string $name   The console command name.
+     * @param int    $status The status flag (0 = Started/Failed, 1 = Success).
+     * @return void
      */
     public static function setCommandStatus(string $name, int $status): void
     {
@@ -70,10 +77,11 @@ class ScriptState
 
     /**
      * Get the persistent filename for the backup.
-     * * @param string|null $name The database name (required on initial call)
-     * @param bool $compress Whether the file should be compressed
-     * @return string The generated or cached filename
-     * @throws \InvalidArgumentException If called initially without a valid database name
+     *
+     * @param string|null $name     The database name (required on initial call).
+     * @param bool        $compress Whether the file should be compressed.
+     * @return string The generated or cached filename.
+     * @throws \InvalidArgumentException If called initially without a valid database name.
      */
     public static function getFileName(?string $name = null, bool $compress = true): string
     {

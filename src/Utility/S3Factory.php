@@ -13,8 +13,8 @@ class S3Factory
     /**
      * Creates a pre-configured S3 client.
      *
-     * @throws \InvalidArgumentException If credentials are missing.
-     * @return S3Client
+     * @return S3Client The initialized AWS S3 Client environment.
+     * @throws \InvalidArgumentException If credentials or endpoint configuration keys are missing.
      */
     public static function create(): S3Client
     {

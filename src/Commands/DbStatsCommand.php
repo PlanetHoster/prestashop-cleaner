@@ -17,9 +17,11 @@ class DbStatsCommand extends BaseCommand
     protected static $defaultName = 'db:stats';
 
     /**
-     * @param InputInterface $input
-     * @param OutputInterface $output
-     * @return int
+     * Executes the statistics reporting.
+     *
+     * @param InputInterface $input The console input interface.
+     * @param OutputInterface $output The console output interface.
+     * @return int Zero on successful completion, or one if a critical error occurs.
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {

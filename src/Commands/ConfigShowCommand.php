@@ -7,11 +7,22 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Helper\Table;
 use App\Utility\ScriptState;
 
+/**
+ * Class ConfigShowCommand
+ * Displays the current application and PrestaShop environment configurations.
+ */
 class ConfigShowCommand extends BaseCommand
 {
     /** @var string The console command name */
     protected static $defaultName = 'config:show';
 
+    /**
+     * Executes the configuration display command pipeline.
+     *
+     * @param InputInterface $input The input interface instance.
+     * @param OutputInterface $output The output interface instance.
+     * @return int Zero on successful execution, or one if an unexpected validation error occurs.
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         // Register start (defaults to 0/failed)

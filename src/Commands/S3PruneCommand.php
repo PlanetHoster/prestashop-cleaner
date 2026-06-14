@@ -21,6 +21,13 @@ class S3PruneCommand extends BaseCommand
     /** @var string The console command name */
     protected static $defaultName = 's3:prune';
 
+    /**
+     * Executes the S3 backup rotation logic.
+     *
+     * @param InputInterface $input The console input interface.
+     * @param OutputInterface $output The console output interface.
+     * @return int Zero on successful completion, or one if a critical error occurs.
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         ScriptState::setCommandStatus(self::$defaultName, 0);
