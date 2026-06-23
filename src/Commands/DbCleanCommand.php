@@ -6,6 +6,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Helper\Table;
 use App\Utility\ScriptState;
+use App\Utility\DbRetry;
 use PDO;
 
 /**
@@ -44,9 +45,9 @@ class DbCleanCommand extends BaseCommand
         parent::__construct($psPath);
 
         $this->batchSize = max(1, (int) ($_ENV['CLEANUP_BATCH_SIZE'] ?? 5000));
-        
+
         // Convert milliseconds from .env to microseconds for usleep()
-        $this->sleep = max(0, (int) ($_ENV['CLEANUP_SLEEP_MS'] ?? 100)) * 1000;
+        $this->sleep = max(0, (int) ($_ENV['CLEANUP_SLEEP_MS'] ?? 100));
 
         // Fetch stats immediately before any cleaning occurs
         if ($this->config) {
@@ -70,7 +71,6 @@ class DbCleanCommand extends BaseCommand
             return 1;
         }
 
-        $pdo = $this->getDatabase();
         $tables = $this->getTargetTables();
         $dateCols = $this->getTableDateColumns();
 
@@ -89,12 +89,14 @@ class DbCleanCommand extends BaseCommand
             // Hard wipe when both limits are disabled
             if ($maxRows === 0 && $maxDays === 0) {
                 $output->writeln("<comment>  Truncating $table...</comment>", OutputInterface::VERBOSITY_VERBOSE);
-                $pdo->exec("TRUNCATE TABLE `$table`");
+                $this->dbRetry(function ($pdo) use ($table) {
+                    $pdo->exec("TRUNCATE TABLE `$table`");
+                });
                 continue;
             }
 
             $dateCol = $dateCols[$table] ?? null;
-            $this->smartPurge($pdo, $table, $dateCol, $maxRows, $maxDays, $output);
+            $this->smartPurge($table, $dateCol, $maxRows, $maxDays, $output);
         }
 
         ScriptState::$afterStats = $this->getTableStats();
@@ -107,7 +109,6 @@ class DbCleanCommand extends BaseCommand
     /**
      * Performs batched deletion based on date and row count thresholds.
      *
-     * @param PDO $pdo The database connection.
      * @param string $table The table name to purge.
      * @param string|null $dateCol The column used for date filtering (if any).
      * @param int $maxRows The maximum number of rows to keep.
@@ -115,7 +116,7 @@ class DbCleanCommand extends BaseCommand
      * @param OutputInterface $output For CLI feedback.
      * @return void
      */
-    private function smartPurge(PDO $pdo, string $table, ?string $dateCol, int $maxRows, int $maxDays, OutputInterface $output): void
+    private function smartPurge(string $table, ?string $dateCol, int $maxRows, int $maxDays, OutputInterface $output): void
     {
         $output->writeln("<info>  - $table:</info>", OutputInterface::VERBOSITY_VERBOSE);
 
@@ -131,11 +132,14 @@ class DbCleanCommand extends BaseCommand
                 $dateCol,
                 $this->batchSize
             );
-            $stmt = $pdo->prepare($sql);
 
             while (true) {
-                $stmt->execute([$maxDays]);
-                $batch = $stmt->rowCount();
+                $batch = $this->dbRetry(function ($pdo) use ($sql, $maxDays) {
+                    $stmt = $pdo->prepare($sql);
+                    $stmt->execute([$maxDays]);
+                    return $stmt->rowCount();
+                });
+
                 if (!$batch || $batch <= 0)
                     break;
 
@@ -143,12 +147,12 @@ class DbCleanCommand extends BaseCommand
                 ScriptState::$totalDeletedRows += $batch;
 
                 if ($this->sleep > 0)
-                    usleep($this->sleep * 1000);
+                    usleep($this->sleep);
             }
         }
 
         // Purge by Row Count
-        $pk = $this->getPrimaryKey($pdo, $table);
+        $pk = $this->getPrimaryKey($table);
 
         if ($pk && $maxRows > 0) {
             $output->writeln("<info>      Enforcing row limit ($maxRows max)...</info>", OutputInterface::VERBOSITY_VERY_VERBOSE);
@@ -171,7 +175,10 @@ class DbCleanCommand extends BaseCommand
             );
 
             while (true) {
-                $batch = $pdo->exec($sql);
+                $batch = $this->dbRetry(function ($pdo) use ($sql) {
+                    return $pdo->exec($sql);
+                });
+
                 if (!$batch || $batch <= 0)
                     break;
 
@@ -179,7 +186,7 @@ class DbCleanCommand extends BaseCommand
                 ScriptState::$totalDeletedRows += $batch;
 
                 if ($this->sleep > 0)
-                    usleep($this->sleep * 1000);
+                    usleep($this->sleep);
             }
         }
 
@@ -187,35 +194,6 @@ class DbCleanCommand extends BaseCommand
             "<info>      Deleted: " . number_format($tableDeleted) . " rows</info>",
             OutputInterface::VERBOSITY_VERBOSE
         );
-    }
-
-    /**
-     * Fetches the Primary Key column name for a given table.
-     *
-     * @param PDO $pdo The database connection.
-     * @param string $table The table name to query.
-     * @return string|null The column name or null if not found.
-     * @throws \InvalidArgumentException If an untrusted table name is supplied.
-     */
-    private function getPrimaryKey(PDO $pdo, string $table): ?string
-    {
-        // Strict Whitelisting against allowed tables
-        if (!in_array($table, $this->getAllowedTables(), true)) {
-            throw new \InvalidArgumentException("Security Alert: Attempted to query an unauthorized table: '$table'");
-        }
-
-        $sql = "SELECT COLUMN_NAME 
-                FROM information_schema.KEY_COLUMN_USAGE 
-                WHERE TABLE_SCHEMA = DATABASE() 
-                  AND TABLE_NAME = :table 
-                  AND CONSTRAINT_NAME = 'PRIMARY' 
-                LIMIT 1";
-
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute([':table' => $table]);
-        
-        $res = $stmt->fetch();
-        return $res['COLUMN_NAME'] ?? null;
     }
 
     /**
@@ -272,10 +250,10 @@ class DbCleanCommand extends BaseCommand
 
         if ($cliCommand !== null) {
             $output->writeln("<info>  Running: php bin/console $cliCommand</info>", OutputInterface::VERBOSITY_VERBOSE);
-            
+
             // Neutralize spaces/special characters by escaping the path
             $safeConsolePath = escapeshellarg($psConsole);
-            
+
             exec("php $safeConsolePath $cliCommand 2>&1", $shellOutput, $returnCode);
 
             if ($returnCode === 0) {
@@ -318,9 +296,10 @@ class DbCleanCommand extends BaseCommand
             throw new \InvalidArgumentException("Security Alert: Attempted to truncate an unauthorized table: '$table'");
         }
 
-        $pdo = $this->getDatabase();
-        $pdo->exec("TRUNCATE TABLE `$table`");
-        
+        $this->dbRetry(function ($pdo) use ($table) {
+            $pdo->exec("TRUNCATE TABLE `$table`");
+        });
+
         $output->writeln("<comment>  Truncated $table.</comment>", OutputInterface::VERBOSITY_VERBOSE);
     }
 

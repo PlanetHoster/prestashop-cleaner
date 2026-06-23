@@ -233,12 +233,13 @@ abstract class BaseCommand extends Command
     /**
      * Get or create the PDO connection.
      *
+     * @param bool $forceRefresh Whether to discard the existing connection and create a new one.
      * @return \PDO The active database connection reference.
      * @throws \Exception If database configuration parameters are missing or invalid.
      */
-    protected function getDatabase(): \PDO
+    protected function getDatabase(bool $forceRefresh = false): \PDO
     {
-        if ($this->db === null) {
+        if ($this->db === null || $forceRefresh) {
             if (!$this->config) {
                 throw new \Exception("Cannot connect to database: PrestaShop config not loaded.");
             }
@@ -257,6 +258,27 @@ abstract class BaseCommand extends Command
             ]);
         }
         return $this->db;
+    }
+
+    /**
+     * Executes a database operation with automatic reconnection logic.
+     *
+     * @param callable $operation The database logic to execute, receiving the PDO instance.
+     * @return mixed The result of the operation.
+     * @throws \Exception If the error is not a 2006 MySQL error or if the retry fails.
+     */
+    protected function dbRetry(callable $operation)
+    {
+        try {
+            return $operation($this->getDatabase());
+        } catch (\PDOException $e) {
+            // Error 2006: MySQL server has gone away
+            if ($e->errorInfo[1] == 2006) {
+                // Force a fresh connection and retry
+                return $operation($this->getDatabase(true));
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -314,6 +336,36 @@ abstract class BaseCommand extends Command
 
         ScriptState::$beforeStats = $this->getTableStats();
         return ScriptState::$beforeStats;
+    }
+
+    /**
+     * Fetches the Primary Key column name for a given table.
+     *
+     * @param string $table The table name to query.
+     * @return string|null The column name or null if not found.
+     * @throws \InvalidArgumentException If an untrusted table name is supplied.
+     */
+    protected function getPrimaryKey(string $table): ?string
+    {
+        // Strict Whitelisting against allowed tables
+        if (!in_array($table, $this->getAllowedTables(), true)) {
+            throw new \InvalidArgumentException("Security Alert: Attempted to query an unauthorized table: '$table'");
+        }
+
+        $sql = "SELECT COLUMN_NAME 
+                FROM information_schema.KEY_COLUMN_USAGE 
+                WHERE TABLE_SCHEMA = DATABASE() 
+                  AND TABLE_NAME = :table 
+                  AND CONSTRAINT_NAME = 'PRIMARY' 
+                LIMIT 1";
+
+        return $this->dbRetry(function ($pdo) use ($sql, $table) {
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute([':table' => $table]);
+
+            $res = $stmt->fetch();
+            return $res['COLUMN_NAME'] ?? null;
+        });
     }
 
     /**
