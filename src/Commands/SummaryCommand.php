@@ -15,6 +15,13 @@ class SummaryCommand extends BaseCommand
 {
     protected static $defaultName = 'run:summary';
 
+    /**
+     * Executes the generation of the final maintenance report.
+     *
+     * @param InputInterface $input The console input interface.
+     * @param OutputInterface $output The console output interface.
+     * @return int Zero on successful completion, or one if a critical error occurs.
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $output->writeln("\n<info>MAINTENANCE EXECUTION REPORT</info>");

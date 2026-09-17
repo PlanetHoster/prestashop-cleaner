@@ -1,5 +1,15 @@
 #!/usr/bin/env php
 <?php
+/**
+ * PrestaShop Cleaner CLI Entry Point.
+ *
+ * This script initializes the environment, registers all available maintenance
+ * commands, and handles the primary execution lifecycle of the application.
+ *
+ * @author    Fabrice Quenneville
+ * @copyright 2026 PlanetHoster
+ * @license   GNU General Public License v3.0
+ */
 
 require __DIR__ . '/../vendor/autoload.php';
 
@@ -73,6 +83,7 @@ try {
 } catch (\Throwable $e) {
     $output->writeln("\n<error>Critical Failure: " . $e->getMessage() . "</error>");
     exit(1);
+
 } finally {
     // Always show the summary (unless the user explicitly ran just the summary)
     if ($commandName !== 'run:summary') {

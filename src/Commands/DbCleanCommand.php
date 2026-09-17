@@ -6,6 +6,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Helper\Table;
 use App\Utility\ScriptState;
+use App\Utility\DbRetry;
 use PDO;
 
 /**
@@ -31,37 +32,45 @@ class DbCleanCommand extends BaseCommand
     private $sleep;
 
     /** @var array Before-stats snapshot loaded at construction time */
-    public $beforeStats = [];
+    private $beforeStats = [];
 
     /**
      * DbCleanCommand constructor.
+     *
      * @param string $psPath Path to the PrestaShop root directory.
+     * @return void
      */
     public function __construct(string $psPath)
     {
         parent::__construct($psPath);
 
         $this->batchSize = max(1, (int) ($_ENV['CLEANUP_BATCH_SIZE'] ?? 5000));
-        $this->sleep = max(0, (int) ($_ENV['CLEANUP_SLEEP_MS'] ?? 10));
-        $this->beforeStats = $this->getTableBeforeStats();
+
+        // Convert milliseconds from .env to microseconds for usleep()
+        $this->sleep = max(0, (int) ($_ENV['CLEANUP_SLEEP_MS'] ?? 100));
+
+        // Fetch stats immediately before any cleaning occurs
+        if ($this->config) {
+            $this->beforeStats = $this->getTableBeforeStats();
+        }
     }
 
     /**
      * Executes the cleanup logic.
-     * @param InputInterface $input
-     * @param OutputInterface $output
-     * @return int Exit code
+     *
+     * @param InputInterface $input The console input interface.
+     * @param OutputInterface $output The console output interface.
+     * @return int Zero on successful completion, or one if a critical error occurs.
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         ScriptState::setCommandStatus(self::$defaultName, 0);
 
         if (!$this->config) {
-            $output->writeln("<error>PrestaShop configuration could not be loaded.</error>");
+            $output->writeln("<error>PrestaShop configuration could not be loaded. Check your PS_PATH.</error>");
             return 1;
         }
 
-        $pdo = $this->getDatabase();
         $tables = $this->getTargetTables();
         $dateCols = $this->getTableDateColumns();
 
@@ -80,12 +89,14 @@ class DbCleanCommand extends BaseCommand
             // Hard wipe when both limits are disabled
             if ($maxRows === 0 && $maxDays === 0) {
                 $output->writeln("<comment>  Truncating $table...</comment>", OutputInterface::VERBOSITY_VERBOSE);
-                $pdo->exec("TRUNCATE TABLE `$table`");
+                $this->dbRetry(function ($pdo) use ($table) {
+                    $pdo->exec("TRUNCATE TABLE `$table`");
+                });
                 continue;
             }
 
             $dateCol = $dateCols[$table] ?? null;
-            $this->smartPurge($pdo, $table, $dateCol, $maxRows, $maxDays, $output);
+            $this->smartPurge($table, $dateCol, $maxRows, $maxDays, $output);
         }
 
         ScriptState::$afterStats = $this->getTableStats();
@@ -97,7 +108,7 @@ class DbCleanCommand extends BaseCommand
 
     /**
      * Performs batched deletion based on date and row count thresholds.
-     * @param PDO $pdo The database connection.
+     *
      * @param string $table The table name to purge.
      * @param string|null $dateCol The column used for date filtering (if any).
      * @param int $maxRows The maximum number of rows to keep.
@@ -105,7 +116,7 @@ class DbCleanCommand extends BaseCommand
      * @param OutputInterface $output For CLI feedback.
      * @return void
      */
-    private function smartPurge(PDO $pdo, string $table, ?string $dateCol, int $maxRows, int $maxDays, OutputInterface $output): void
+    private function smartPurge(string $table, ?string $dateCol, int $maxRows, int $maxDays, OutputInterface $output): void
     {
         $output->writeln("<info>  - $table:</info>", OutputInterface::VERBOSITY_VERBOSE);
 
@@ -121,11 +132,14 @@ class DbCleanCommand extends BaseCommand
                 $dateCol,
                 $this->batchSize
             );
-            $stmt = $pdo->prepare($sql);
 
             while (true) {
-                $stmt->execute([$maxDays]);
-                $batch = $stmt->rowCount();
+                $batch = $this->dbRetry(function ($pdo) use ($sql, $maxDays) {
+                    $stmt = $pdo->prepare($sql);
+                    $stmt->execute([$maxDays]);
+                    return $stmt->rowCount();
+                });
+
                 if (!$batch || $batch <= 0)
                     break;
 
@@ -133,12 +147,12 @@ class DbCleanCommand extends BaseCommand
                 ScriptState::$totalDeletedRows += $batch;
 
                 if ($this->sleep > 0)
-                    usleep($this->sleep * 1000);
+                    usleep($this->sleep);
             }
         }
 
         // Purge by Row Count
-        $pk = $this->getPrimaryKey($pdo, $table);
+        $pk = $this->getPrimaryKey($table);
 
         if ($pk && $maxRows > 0) {
             $output->writeln("<info>      Enforcing row limit ($maxRows max)...</info>", OutputInterface::VERBOSITY_VERY_VERBOSE);
@@ -161,7 +175,10 @@ class DbCleanCommand extends BaseCommand
             );
 
             while (true) {
-                $batch = $pdo->exec($sql);
+                $batch = $this->dbRetry(function ($pdo) use ($sql) {
+                    return $pdo->exec($sql);
+                });
+
                 if (!$batch || $batch <= 0)
                     break;
 
@@ -169,7 +186,7 @@ class DbCleanCommand extends BaseCommand
                 ScriptState::$totalDeletedRows += $batch;
 
                 if ($this->sleep > 0)
-                    usleep($this->sleep * 1000);
+                    usleep($this->sleep);
             }
         }
 
@@ -180,26 +197,15 @@ class DbCleanCommand extends BaseCommand
     }
 
     /**
-     * Fetches the Primary Key column name for a given table.
-     * @param PDO $pdo
-     * @param string $table
-     * @return string|null The column name or null if not found.
-     */
-    private function getPrimaryKey(PDO $pdo, string $table): ?string
-    {
-        $stmt = $pdo->prepare("SHOW KEYS FROM `$table` WHERE Key_name = 'PRIMARY'");
-        $stmt->execute();
-        $res = $stmt->fetch();
-        return $res['Column_name'] ?? null;
-    }
-
-    /**
      * Handles ps_layered_filter_block cleanup.
      *
      * Strategy:
      *   PS 9+  : prestashop:search:index --full (CLI)
      *   PS 8.x : no CLI available — TRUNCATE + manual reindex reminder
      *   No FS  : TRUNCATE silently (orphan table)
+     *
+     * @param OutputInterface $output The output interface instance.
+     * @return void
      */
     private function rebuildFacetedIndex(OutputInterface $output): void
     {
@@ -244,7 +250,11 @@ class DbCleanCommand extends BaseCommand
 
         if ($cliCommand !== null) {
             $output->writeln("<info>  Running: php bin/console $cliCommand</info>", OutputInterface::VERBOSITY_VERBOSE);
-            exec("php $psConsole $cliCommand 2>&1", $shellOutput, $returnCode);
+
+            // Neutralize spaces/special characters by escaping the path
+            $safeConsolePath = escapeshellarg($psConsole);
+
+            exec("php $safeConsolePath $cliCommand 2>&1", $shellOutput, $returnCode);
 
             if ($returnCode === 0) {
                 $output->writeln("<info>    $table: index rebuilt via CLI.</info>");
@@ -273,17 +283,30 @@ class DbCleanCommand extends BaseCommand
 
     /**
      * Truncates the faceted search block table.
+     *
+     * @param string $table The name of the table to truncate.
+     * @param OutputInterface $output The output interface instance.
+     * @return void
+     * @throws \InvalidArgumentException If an untrusted table name is supplied.
      */
     private function truncateFacetedTable(string $table, OutputInterface $output): void
     {
-        $pdo = $this->getDatabase();
-        $pdo->exec("TRUNCATE TABLE `$table`");
+        // Strict Whitelisting against allowed tables
+        if (!in_array($table, $this->getAllowedTables(), true)) {
+            throw new \InvalidArgumentException("Security Alert: Attempted to truncate an unauthorized table: '$table'");
+        }
+
+        $this->dbRetry(function ($pdo) use ($table) {
+            $pdo->exec("TRUNCATE TABLE `$table`");
+        });
+
         $output->writeln("<comment>  Truncated $table.</comment>", OutputInterface::VERBOSITY_VERBOSE);
     }
 
     /**
      * Renders a before-and-after comparison table and updates global saved space.
-     * @param OutputInterface $output
+     *
+     * @param OutputInterface $output The output interface instance.
      * @param array $tables List of tables cleaned.
      * @return void
      */

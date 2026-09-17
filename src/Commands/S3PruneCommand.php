@@ -21,9 +21,21 @@ class S3PruneCommand extends BaseCommand
     /** @var string The console command name */
     protected static $defaultName = 's3:prune';
 
+    /**
+     * Executes the S3 backup rotation logic.
+     *
+     * @param InputInterface $input The console input interface.
+     * @param OutputInterface $output The console output interface.
+     * @return int Zero on successful completion, or one if a critical error occurs.
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         ScriptState::setCommandStatus(self::$defaultName, 0);
+
+        if (!$this->config) {
+            $output->writeln("<error>PrestaShop configuration could not be loaded. Check your PS_PATH.</error>");
+            return 1;
+        }
 
         $retentionLimit = max(0, (int) ($_ENV['BACKUP_RETENTION_NUMBER'] ?? 3));
 

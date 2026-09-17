@@ -17,6 +17,10 @@ class RunAllCommand extends BaseCommand
 
     /**
      * Executes the full sequence of maintenance commands.
+     *
+     * @param InputInterface $input The console input interface.
+     * @param OutputInterface $output The console output interface.
+     * @return int Zero on successful completion, or one if a critical error occurs.
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {

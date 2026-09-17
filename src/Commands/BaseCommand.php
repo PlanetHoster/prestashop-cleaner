@@ -24,6 +24,39 @@ abstract class BaseCommand extends Command
     /** @var \PDO|null */
     protected $db = null;
 
+    /** Core tables that are always targeted (without prefix).
+     * @var array
+     */
+    protected static $coreTables = [
+        'connections',
+        'connections_source',
+        'guest',
+        'log',
+        'statssearch',
+        'pagenotfound',
+    ];
+
+    /** Optional legacy tables — included only if they exist in the DB (without prefix).
+     * @var array
+     */
+    protected static $legacyTables = [
+        'connections_page',
+        'page_viewed',
+    ];
+
+    /**
+     * Optional module tables — included only if they exist in the DB (without prefix).
+     * @var array
+     */
+    protected static $optionalTables = [
+        'layered_filter_block',
+    ];
+
+    /**
+     * BaseCommand constructor.
+     *
+     * @param string $psPath Path to the PrestaShop root directory.
+     */
     public function __construct(string $psPath)
     {
         // Initialize global timer immediately
@@ -49,18 +82,23 @@ abstract class BaseCommand extends Command
 
     /**
      * Resolves paths and handles the ~ shortcut for the home directory.
+     *
+     * @param string $path The path expression to evaluate.
+     * @return string The fully resolved absolute file path string.
      */
     protected function getResolvedPath(string $path): string
     {
         if (strpos($path, '~') === 0) {
             $home = getenv('HOME') ?: ($_SERVER['HOME'] ?? '');
-            $path = str_replace('~', rtrim($home, '/'), $path);
+            $path = preg_replace('/^~/', rtrim($home, '/'), $path);
         }
         return $path;
     }
 
     /**
      * Get the full local path for the backup file.
+     *
+     * @return string The completed local backup file path.
      */
     protected function getLocalBackupPath(): string
     {
@@ -73,6 +111,8 @@ abstract class BaseCommand extends Command
 
     /**
      * Get the full S3 key (path) for the backup.
+     *
+     * @return string The completed S3 object key layout.
      */
     protected function getS3BackupKey(): string
     {
@@ -85,8 +125,25 @@ abstract class BaseCommand extends Command
     }
 
     /**
+     * Returns every table name this tool may ever touch, verified or not.
+     * Used for security whitelisting.
+     *
+     * @return array The compiled collection of authorized full table names.
+     */
+    protected function getAllowedTables(): array
+    {
+        $prefix = $this->getTablePrefix();
+        $all = array_merge(self::$coreTables, self::$legacyTables, self::$optionalTables);
+        return array_map(function (string $t) use ($prefix) {
+            return $prefix . $t;
+        }, $all);
+    }
+
+    /**
      * Centralized list of tables. 
      * Dynamically checks if optional tables (like faceted search) exist.
+     *
+     * @return array The list of fully qualified database table names verified to exist.
      */
     protected function getTargetTables(): array
     {
@@ -96,31 +153,22 @@ abstract class BaseCommand extends Command
 
         $prefix = $this->getTablePrefix();
 
-        $tables = [
-            $prefix . 'connections',
-            $prefix . 'connections_source',
-            $prefix . 'guest',
-            $prefix . 'log',
-            $prefix . 'statssearch',
-            $prefix . 'pagenotfound',
-        ];
+        $tables = array_map(function (string $t) use ($prefix) {
+            return $prefix . $t;
+        }, self::$coreTables);
 
-        // Check if legacy tables are present
-        $legacyTables = [
-            $prefix . 'connections_page',
-            $prefix . 'page_viewed',
-        ];
-
-        foreach ($legacyTables as $legacyTable) {
-            if ($this->tableExists($legacyTable)) {
-                $tables[] = $legacyTable;
+        foreach (self::$legacyTables as $name) {
+            $table = $prefix . $name;
+            if ($this->tableExists($table)) {
+                $tables[] = $table;
             }
         }
 
-        // Check if Faceted Search is installed/used
-        $facetedTable = $prefix . 'layered_filter_block';
-        if ($this->tableExists($facetedTable)) {
-            $tables[] = $facetedTable;
+        foreach (self::$optionalTables as $name) {
+            $table = $prefix . $name;
+            if ($this->tableExists($table)) {
+                $tables[] = $table;
+            }
         }
 
         ScriptState::$verifiedTables = $tables;
@@ -129,6 +177,10 @@ abstract class BaseCommand extends Command
 
     /**
      * Maps tables to their date columns for smart purging.
+     *
+     * @return array {
+     * @var string $table Full table name key mapping to its relative datetime tracking column value.
+     * }
      */
     protected function getTableDateColumns(): array
     {
@@ -144,6 +196,8 @@ abstract class BaseCommand extends Command
 
     /**
      * Returns the configured table prefix.
+     *
+     * @return string The prefix value assigned to PrestaShop database tables.
      */
     protected function getTablePrefix(): string
     {
@@ -152,13 +206,25 @@ abstract class BaseCommand extends Command
 
     /**
      * Helper to check if a table exists in the current database.
+     *
+     * @param string $table The table name expression to verify.
+     * @return bool True if the table structure exists within the active catalog, otherwise false.
+     * @throws \InvalidArgumentException If an untrusted table name parameter expression is supplied.
      */
-    protected function tableExists(string $tableName): bool
+    protected function tableExists(string $table): bool
     {
+        // Strict Whitelisting against allowed tables
+        if (!in_array($table, $this->getAllowedTables(), true)) {
+            throw new \InvalidArgumentException("Security Alert: Attempted to query an unauthorized table: '$table'");
+        }
+
         try {
             $pdo = $this->getDatabase();
-            $result = $pdo->query("SHOW TABLES LIKE '$tableName'");
-            return $result->rowCount() > 0;
+
+            $stmt = $pdo->prepare("SHOW TABLES LIKE :tableName");
+            $stmt->execute([':tableName' => $table]);
+
+            return $stmt->rowCount() > 0;
         } catch (\Exception $e) {
             return false;
         }
@@ -166,10 +232,14 @@ abstract class BaseCommand extends Command
 
     /**
      * Get or create the PDO connection.
+     *
+     * @param bool $forceRefresh Whether to discard the existing connection and create a new one.
+     * @return \PDO The active database connection reference.
+     * @throws \Exception If database configuration parameters are missing or invalid.
      */
-    protected function getDatabase(): \PDO
+    protected function getDatabase(bool $forceRefresh = false): \PDO
     {
-        if ($this->db === null) {
+        if ($this->db === null || $forceRefresh) {
             if (!$this->config) {
                 throw new \Exception("Cannot connect to database: PrestaShop config not loaded.");
             }
@@ -191,8 +261,33 @@ abstract class BaseCommand extends Command
     }
 
     /**
+     * Executes a database operation with automatic reconnection logic.
+     *
+     * @param callable $operation The database logic to execute, receiving the PDO instance.
+     * @return mixed The result of the operation.
+     * @throws \Exception If the error is not a 2006 MySQL error or if the retry fails.
+     */
+    protected function dbRetry(callable $operation)
+    {
+        try {
+            return $operation($this->getDatabase());
+        } catch (\PDOException $e) {
+            // Error 2006: MySQL server has gone away
+            if ($e->errorInfo[1] == 2006) {
+                // Force a fresh connection and retry
+                return $operation($this->getDatabase(true));
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * Shared utility to fetch row counts and size for target tables.
      * Uses ScriptState to avoid redundant queries during the same execution.
+     *
+     * @return array {
+     * @var array $table Compiled sub-array mapping row records count and size in MB.
+     * }
      */
     protected function getTableStats(): array
     {
@@ -200,8 +295,9 @@ abstract class BaseCommand extends Command
         $tables = $this->getTargetTables();
         $dbName = $this->config['name'];
 
-        if (empty($tables))
+        if (empty($tables)) {
             return [];
+        }
 
         $inQuery = implode(',', array_fill(0, count($tables), '?'));
         $sql = "SELECT 
@@ -229,6 +325,8 @@ abstract class BaseCommand extends Command
 
     /**
      * Shared utility to fetch row counts before operations.
+     *
+     * @return array The recorded historical metrics configuration map data structure.
      */
     protected function getTableBeforeStats(): array
     {
@@ -241,8 +339,39 @@ abstract class BaseCommand extends Command
     }
 
     /**
+     * Fetches the Primary Key column name for a given table.
+     *
+     * @param string $table The table name to query.
+     * @return string|null The column name or null if not found.
+     * @throws \InvalidArgumentException If an untrusted table name is supplied.
+     */
+    protected function getPrimaryKey(string $table): ?string
+    {
+        // Strict Whitelisting against allowed tables
+        if (!in_array($table, $this->getAllowedTables(), true)) {
+            throw new \InvalidArgumentException("Security Alert: Attempted to query an unauthorized table: '$table'");
+        }
+
+        $sql = "SELECT COLUMN_NAME 
+                FROM information_schema.KEY_COLUMN_USAGE 
+                WHERE TABLE_SCHEMA = DATABASE() 
+                  AND TABLE_NAME = :table 
+                  AND CONSTRAINT_NAME = 'PRIMARY' 
+                LIMIT 1";
+
+        return $this->dbRetry(function ($pdo) use ($sql, $table) {
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute([':table' => $table]);
+
+            $res = $stmt->fetch();
+            return $res['COLUMN_NAME'] ?? null;
+        });
+    }
+
+    /**
      * Detects the PrestaShop version.
      * Uses a combination of Regex parsing (fast) and Sandboxed Require.
+     *
      * @return string|null The version (e.g. '8.2.1', '1.7.6.8') or null if detection fails.
      */
     protected function getPsVersion(): ?string
@@ -254,7 +383,7 @@ abstract class BaseCommand extends Command
         $filesToCheck = [
             $this->psPath . '/config/settings.inc.php' => "/define\(['\"]_PS_VERSION_['\"],\s*['\"]([^'\"]+)['\"]\);/",
             $this->psPath . '/src/Core/Kernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/",
-            $this->psPath . '/app/AppKernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/"
+            $this->psPath . '/app/AppKernel.php' => "/const\s+VERSION\s*=\s*['\"]([^'\"]+)['\"]/",
         ];
 
         foreach ($filesToCheck as $file => $pattern) {
@@ -270,9 +399,13 @@ abstract class BaseCommand extends Command
         // Sandboxed Require fallback
         $configPath = $this->psPath . '/config/config.inc.php';
         if (file_exists($configPath) && function_exists('exec')) {
+
+            // Escape the path variable for system arguments
+            $safeConfigPath = escapeshellarg($configPath);
+
             $command = sprintf(
-                'php -r "define(\'_PS_MODE_DEV_\', false); @require \'%s\'; echo defined(\'_PS_VERSION_\') ? _PS_VERSION_ : \'\';" 2>/dev/null',
-                $configPath
+                'php -r "define(\'_PS_MODE_DEV_\', false); @require %s; echo defined(\'_PS_VERSION_\') ? _PS_VERSION_ : \'\';" 2>/dev/null',
+                $safeConfigPath
             );
 
             $output = [];
@@ -293,6 +426,7 @@ abstract class BaseCommand extends Command
 
     /**
      * Detects the ps_facetedsearch module version.
+     *
      * @return string|null The version (e.g. '4.0.0') or null if detection fails.
      */
     protected function getPsFSVersion(): ?string
